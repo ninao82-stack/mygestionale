@@ -3301,8 +3301,8 @@ const riepilogo = v => { const d = dd(v), nf = fattiScalati(v), O = opzTutte(v),
         ...(d.integr || []).map(x => `• ${x.descr}: + ${euro(x.importo)}`), ...(d.sconto ? [`• Sconto: − ${euro(d.sconto)}`] : [])];
     if (sotto.length) L.push('', ...sotto);
     L.push('');
-    if (O) { L.push('*Totale da pagare:*', ...O.map(o => `• ${o.etichetta}: *${euro(o.totale)}*`)); const ds = O.filter(o => o.descr); if (ds.length) L.push('', ...ds.map(o => `(${o.etichetta}: ${o.descr})`)); }
-    else { L.push(`*Totale da pagare: ${euro(v.totale)}*`); if (pulisciDescr(d.fasciaDescr)) L.push(`(${pulisciDescr(d.fasciaDescr)})`); }
+    if (O) { L.push('*Totale da pagare:*', ...O.map(o => `• ${o.etichetta}: *${euro(o.totale)}*`)); }
+    else { L.push(`*Totale da pagare: ${euro(v.totale)}*`); }
     return L.join('\n'); };
 // [nome del tag, spiegazione, funzione che dà il valore]
 const TAGS = [
