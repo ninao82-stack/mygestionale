@@ -3253,11 +3253,11 @@ function calcola() {
     const integr = ed.integr.filter(x => x.descr || +x.importo).map(x => ({ descr:x.descr || 'Integrazione', importo:cent(x.importo) }));
     const totFatti = cent(scalati.reduce((a, x) => a + (x.valore || 0), 0)), totInt = cent(integr.reduce((a, x) => a + x.importo, 0) + sost.reduce((a, x) => a + x.importo, 0));
     const sconto = cent(ed.sconto), base = f[1];
-    const opzioni = k.f.map((ff, i) => ({ nome:ff[0], etichetta:etichetta(ff[0], i), base:ff[1], descr:pulisciDescr(ff[2]), valCorso:cent(ff[1] / (k.c.length || 1)), totale:cent(Math.max(0, ff[1] - totFatti + totInt - sconto)) }));
+    const opzioni = k.f.map((ff, i) => ({ nome:ff[0], etichetta:etichetta(ff[0], i), base:ff[1], listino:Math.max(...k.f.map(z => z[1])), descr:pulisciDescr(ff[2]), valCorso:cent(ff[1] / (k.c.length || 1)), totale:cent(Math.max(0, ff[1] - totFatti + totInt - sconto)) }));
     const resto = k.c.filter(c => !coperti.has(c)), nomiResto = resto.map(c => (ed.sost[c] && ed.sost[c].a) || c), valCorso = cent(base / (k.c.length || 1));
     const pagatoTot = cent(ed.gruppi.reduce((a, g) => a + (g.pagato !== '' ? +g.pagato || 0 : ed.fatti.filter(x => x.g === g.k).reduce((b, x) => b + (+x.valore || 0), 0)), 0) + ed.fatti.filter(x => !x.g).reduce((a, x) => a + (+x.valore || 0), 0));
     const interno = { valCorso, nDaFare:resto.length, valDaFare:cent(resto.length * valCorso), valDaFareListino:cent(nomiResto.reduce((a, n) => a + listinoDi(n), 0)), pagatoTot, nonRiconosciuto:cent(Math.max(0, pagatoTot - totFatti)) };
-    return { percorso:k.n, tipo:k.t, pacchetto:k.p, ore:k.o, ncorsi:k.c.length, fascia:k.f.indexOf(f), fasciaNome:f[0], fasciaDescr:pulisciDescr(f[2]), tutte:!!ed.tutte, opzioni, base, fatti, gruppi:ed.gruppi.map(g => ({ nome:g.nome, pagato:g.pagato === '' ? null : cent(g.pagato) })),
+    return { percorso:k.n, tipo:k.t, pacchetto:k.p, ore:k.o, ncorsi:k.c.length, fascia:k.f.indexOf(f), fasciaNome:f[0], fasciaDescr:pulisciDescr(f[2]), tutte:!!ed.tutte, opzioni, base, listino:Math.max(...k.f.map(z => z[1])), fatti, gruppi:ed.gruppi.map(g => ({ nome:g.nome, pagato:g.pagato === '' ? null : cent(g.pagato) })),
         sost, programma:k.c.filter(c => !coperti.has(c)).map(c => (ed.sost[c] && ed.sost[c].a) || c), integr, sconto, note:ed.note.trim(), totFatti, totInt,
         senzaCifra:scalati.filter(x => x.valore == null).length, msg:ed.msg || '', modello:ed.modello || '', interno, totale:cent(Math.max(0, base - totFatti + totInt - sconto)) };
 }
@@ -3288,12 +3288,14 @@ Per qualsiasi domanda sono a disposizione.`];
 const ETIC = ['Soluzione unica', '2 soluzioni', 'Rate a tasso 0'];
 const etichetta = (nome, i) => /unica/i.test(nome) ? ETIC[0] : /terza|tasso/i.test(nome) ? ETIC[2] : /rat|2/i.test(nome) ? ETIC[1] : (ETIC[i] || nome);
 const pulisciDescr = x => String(x || '').replace(/\s*\(\s*valore corso[^)]*\)/ig, '').trim();
+const costoTxt = (base, listino) => listino > base ? `~${euro(listino)}~ ${euro(base)} (sconto ${euro(listino - base)})` : euro(base);
+const costoHtml = (base, listino) => listino > base ? `<s class="pv-barr">${euro(listino)}</s> ${euro(base)}` : euro(base);
 const dd = v => v.dati || {};
 const opzTutte = v => { const d = dd(v); return d.tutte && (d.opzioni || []).length > 1 ? d.opzioni : null; };
 const fattiScalati = v => (dd(v).fatti || []).filter(x => x.rif);
 const riepilogo = v => { const d = dd(v), nf = fattiScalati(v), O = opzTutte(v), et = d.fasciaNome ? etichetta(d.fasciaNome, d.fascia).toLowerCase() : '', L = [];
-    if (O) L.push('Costo totale del percorso:', ...O.map(o => `• ${o.etichetta}: ${euro(o.base)}`));
-    else L.push(`Costo totale del percorso${et ? ' (' + et + ')' : ''}: ${euro(d.base)}`);
+    if (O) L.push('Costo totale del percorso:', ...O.map(o => `• ${o.etichetta}: ${costoTxt(o.base, o.listino)}`));
+    else L.push(`Costo totale del percorso${et ? ' (' + et + ')' : ''}: ${costoTxt(d.base, d.listino)}`);
     const sotto = [...(nf.length ? [`Già sostenuto per i corsi che hai già fatto (${nf.length}): − ${euro(d.totFatti)}`, ...nf.map(x => `   – ${x.nome}`)] : []),
         ...(d.sost || []).map(x => `• Sostituzione ${x.da} → ${x.a}${x.importo ? ': + ' + euro(x.importo) : ''}`),
         ...(d.integr || []).map(x => `• ${x.descr}: + ${euro(x.importo)}`), ...(d.sconto ? [`• Sconto: − ${euro(d.sconto)}`] : [])];
@@ -3314,8 +3316,8 @@ const TAGS = [
     ['ore', 'Ore del percorso', v => dd(v).ore ? String(dd(v).ore) : ''],
     ['formula', 'Formula di pagamento (soluzione unica, 2 soluzioni, rate a tasso 0)', v => opzTutte(v) ? opzTutte(v).map(o => o.etichetta).join(', ') : (dd(v).fasciaNome ? etichetta(dd(v).fasciaNome, dd(v).fascia) : '')],
     ['descrizione_formula', 'Dettagli della formula (rate, scadenza)', v => opzTutte(v) ? opzTutte(v).filter(o => o.descr).map(o => `${o.etichetta}: ${o.descr}`).join('\n') : pulisciDescr(dd(v).fasciaDescr)],
-    ['prezzo', 'Costo del percorso, prima di scalare i corsi già fatti (su una riga)', v => opzTutte(v) ? opzTutte(v).map(o => `${euro(o.base)} (${o.etichetta.toLowerCase()})`).join(' · ') : euro(dd(v).base)],
-    ['costo_percorso', 'Costo totale del percorso, una riga per formula', v => opzTutte(v) ? opzTutte(v).map(o => `• ${o.etichetta}: ${euro(o.base)}`).join('\n') : euro(dd(v).base)],
+    ['prezzo', 'Costo del percorso, prima di scalare i corsi già fatti (su una riga)', v => opzTutte(v) ? opzTutte(v).map(o => `${costoTxt(o.base, o.listino)} (${o.etichetta.toLowerCase()})`).join(' · ') : costoTxt(dd(v).base, dd(v).listino)],
+    ['costo_percorso', 'Costo totale del percorso, una riga per formula', v => opzTutte(v) ? opzTutte(v).map(o => `• ${o.etichetta}: ${costoTxt(o.base, o.listino)}`).join('\n') : costoTxt(dd(v).base, dd(v).listino)],
     ['totali', 'Totale da pagare, una riga per formula', v => opzTutte(v) ? opzTutte(v).map(o => `• ${o.etichetta}: ${euro(o.totale)}`).join('\n') : euro(v.totale)],
     ['corsi_fatti', 'Elenco dei corsi già fatti che vengono scalati', v => fattiScalati(v).map(x => `– ${x.nome}`).join('\n')],
     ['n_corsi_fatti', 'Quanti corsi già fatti vengono scalati', v => fattiScalati(v).length ? String(fattiScalati(v).length) : ''],
@@ -3501,7 +3503,7 @@ function disegnaProg() {
 }
 function riempiFin(d) { const e = $('pvProgFin'); if (!e) return; const O = d.tutte && d.opzioni.length > 1 ? d.opzioni : null, nF = d.fatti.filter(x => x.rif).length;
     const r = (a, b, c) => `<div class="pv-fr2 ${c || ''}"><span>${a}</span><strong>${b}</strong></div>`;
-    e.innerHTML = (O ? r('Costo totale del percorso', '') + O.map(o => r(esc(o.etichetta), euro(o.base), 'sub')).join('') : r(`Costo totale del percorso (${esc(etichetta(d.fasciaNome, d.fascia).toLowerCase())})`, euro(d.base)))
+    e.innerHTML = (O ? r('Costo totale del percorso', '') + O.map(o => r(esc(o.etichetta), costoHtml(o.base, o.listino), 'sub')).join('') : r(`Costo totale del percorso (${esc(etichetta(d.fasciaNome, d.fascia).toLowerCase())})`, costoHtml(d.base, d.listino)))
         + r(`Già sostenuto per i corsi fatti (${nF})`, d.totFatti ? '− ' + euro(d.totFatti) : '—')
         + (d.totInt ? r('Integrazioni', '+ ' + euro(d.totInt)) : '') + (d.sconto ? r('Sconto', '− ' + euro(d.sconto)) : '')
         + (O ? r('Totale da pagare', '', 'tot') + O.map(o => r(esc(o.etichetta), euro(o.totale), 'sub tot')).join('') : r('Totale da pagare', euro(d.totale), 'tot')); }
@@ -3516,8 +3518,8 @@ function aggiornaTot() {
     if (!$('pvTot')) return;
     const v = bozzaRiga(), d = v.dati;
     const O = d.tutte && d.opzioni.length > 1 ? d.opzioni : null, nFatti = d.fatti.filter(x => x.rif).length;
-    const costi = O ? `<div class="pv-t pv-th"><span>Costo totale del percorso</span><span></span></div>${O.map(o => `<div class="pv-t pv-ts"><span>${esc(o.etichetta)}</span><strong>${euro(o.base)}</strong></div>`).join('')}`
-        : `<div class="pv-t"><span>Costo del percorso (${esc(etichetta(d.fasciaNome, d.fascia).toLowerCase())})</span><strong>${euro(d.base)}</strong></div>`;
+    const costi = O ? `<div class="pv-t pv-th"><span>Costo totale del percorso</span><span></span></div>${O.map(o => `<div class="pv-t pv-ts"><span>${esc(o.etichetta)}</span><strong>${costoHtml(o.base, o.listino)}</strong></div>`).join('')}`
+        : `<div class="pv-t"><span>Costo del percorso (${esc(etichetta(d.fasciaNome, d.fascia).toLowerCase())})</span><strong>${costoHtml(d.base, d.listino)}</strong></div>`;
     const totali = O ? `<div class="pv-t pv-th pv-tt"><span>Totale da pagare</span><span></span></div>${O.map(o => `<div class="pv-t pv-ts pv-tt"><span>${esc(o.etichetta)}</span><strong>${euro(o.totale)}</strong></div>`).join('')}`
         : `<div class="pv-t pv-tt"><span>Totale da pagare</span><strong>${euro(d.totale)}</strong></div>`;
     $('pvTot').innerHTML = `${costi}
@@ -3748,6 +3750,7 @@ const CSS = `
 .pv-3{grid-template-columns:minmax(0,1.2fr) minmax(0,1.3fr) 100px!important}.pv-rt2{font-weight:400;font-size:12px;color:#92400e;border-top:1px dashed #fcd34d;gap:12px;flex-wrap:wrap}
 .pv-th{font-weight:700;border-bottom:0!important;padding-bottom:0!important}.pv-ts{padding-left:12px}
 .pv-fin{border-top:2px solid var(--border,#e2e8f0);padding:10px 12px}.pv-fr2{display:flex;justify-content:space-between;gap:12px;padding:3px 0;font-size:13px}.pv-fr2.sub{padding-left:14px;color:#475569}.pv-fr2.tot{font-weight:700;font-size:15px;color:#0f172a}.pv-fin .pv-fr2.tot:first-of-type{margin-top:0}
+.pv-barr{color:#94a3b8;font-weight:400;margin-right:4px}
 .pv-gh{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:9px 12px;background:#f8fafc;border-bottom:1px solid var(--border,#e2e8f0)}
 .pv-fr{display:grid;grid-template-columns:minmax(0,1fr) 120px auto;gap:8px;align-items:center;padding:7px 12px;border-bottom:1px solid #f1f5f9;font-size:13px}
 .pv-fr:last-child{border-bottom:none}.pv-fr.si{background:#f0fdf4}
