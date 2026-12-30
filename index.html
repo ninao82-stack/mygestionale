@@ -3432,7 +3432,8 @@ function disegnaEditor() {
                 <button type="button" class="btn btn-sm btn-outline" onclick="Preventivi.salvaModello()">💾 Aggiorna il modello</button>
                 <button type="button" class="btn btn-sm btn-outline" onclick="Preventivi.nuovoModello()">➕ Salva come nuovo modello</button>
                 <button type="button" class="btn btn-sm btn-outline" onclick="Preventivi.eliminaModello()">🗑 Elimina il modello</button>
-                <button type="button" class="btn btn-sm btn-outline" onclick="Preventivi.testoOriginale()">↺ Testo originale</button></div>
+                <button type="button" class="btn btn-sm btn-outline" onclick="Preventivi.testoOriginale()">↺ Testo originale</button>
+                <button type="button" class="btn btn-sm btn-outline" onclick="Preventivi.riordina()" title="Sposta {riepilogo} (costo del percorso, già sostenuto, totale da pagare) subito dopo l'elenco dei corsi da fare">📐 Conti in fondo al piano di studi</button></div>
             <div class="pv-msgrid"><div class="pv-edm">
                 <div class="pv-tb" role="toolbar" aria-label="Formattazione del messaggio">
                     <button type="button" class="pv-tbb" onclick="Preventivi.formatta('*')" title="Grassetto (Ctrl+B)"><b>B</b></button>
@@ -3628,6 +3629,11 @@ function eliminaModello() {
 function testoOriginale() { ed.msg = MSG_STD; $('pvMsg').value = ed.msg; aggiornaTot(); }
 function sostituisciSel(fn) { const a = $('pvMsg'); if (!a) return; const i = a.selectionStart == null ? a.value.length : a.selectionStart, f = a.selectionEnd == null ? i : a.selectionEnd;
     const r = fn(a.value, i, f); a.value = r.testo; ed.msg = a.value; a.focus(); a.setSelectionRange(r.da, r.a); aggiornaTot(); }
+function riordina() { const righe = String(ed.msg || '').split('\n'), iR = righe.findIndex(r => /\{riepilogo\}/i.test(r)); let iP = -1; righe.forEach((r, i) => { if (/\{programma\}/i.test(r)) iP = i; });
+    if (iR < 0 || iP < 0) { alert('Nel testo servono sia {riepilogo} sia {programma} (l\'elenco dei corsi da fare): inseriscili con i tag qui sotto e riprova.'); return; }
+    if (iR > iP) { alert('I conti sono già dopo l\'elenco dei corsi.'); return; }
+    const r = righe.splice(iR, 1)[0]; righe.splice(iP, 0, '', r);
+    const a = $('pvMsg'); a.value = righe.join('\n').replace(/\n{3,}/g, '\n\n'); ed.msg = a.value; aggiornaTot(); }
 function inserisciTesto(x) { sostituisciSel((t, i, f) => ({ testo: t.slice(0, i) + x + t.slice(f), da: i + x.length, a: i + x.length })); }
 function inserisciTag(t) { inserisciTesto('{' + t + '}'); }
 function emoji(e) { inserisciTesto(e); }
@@ -3819,7 +3825,7 @@ function installa() {
 }
 
 window.Preventivi = { mostra, nuovo, modifica, duplica, chiudi, filtra, salva, whatsapp, copia, copiaBozza, cambiaStato, elimina, altro, chiudiDlg,
-    campo, formule, formatta, emoji, mostraEmoji, elencoPuntato, tasti, abbina, addCorsoGruppo, rinominaCorso, rinominaGruppo, pianoStandard, cambiaModello, salvaModello, nuovoModello, eliminaModello, testoOriginale, inserisciTag, cambiaPercorso, daContatto, addCorso, addDiploma, pagatoGruppo, fatto, togliFatto, togliGruppo, sost, integr, addInt, ricarica: () => { caricato = false; mostra(); },
+    campo, riordina, formule, formatta, emoji, mostraEmoji, elencoPuntato, tasti, abbina, addCorsoGruppo, rinominaCorso, rinominaGruppo, pianoStandard, cambiaModello, salvaModello, nuovoModello, eliminaModello, testoOriginale, inserisciTag, cambiaPercorso, daContatto, addCorso, addDiploma, pagatoGruppo, fatto, togliFatto, togliGruppo, sost, integr, addInt, ricarica: () => { caricato = false; mostra(); },
     _listino: LISTINO };
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', installa); else installa();
 })();
