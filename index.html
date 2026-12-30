@@ -3187,7 +3187,7 @@ async function carica() {
         avviso = /preventivi|relation|schema/i.test(e.message || '') ? 'La tabella «preventivi» non c\'è ancora sul database: per ora i preventivi restano in questo browser.' : 'Database non raggiungibile: per ora i preventivi restano in questo browser.';
         console.warn('Preventivi:', e);
     }
-    caricato = true; disegna();
+    caricato = true; disegna(); sincronizzaModelli();
 }
 async function salvaCloud(v) {
     const sb = sbClient();
@@ -3238,7 +3238,8 @@ function disegnaTabella() {
 function disegnaContatore() { const c = $('homePreventiviCount'); if (c) c.textContent = caricato ? `${elenco.length} ${elenco.length === 1 ? 'preventivo' : 'preventivi'}` : ''; }
 
 // ---------- editor ----------
-function edVuoto() { return { id:null, nome:'', cognome:'', tel:'', perc:PERC[0].n, fascia:0, validita:traGiorni(15), sconto:0, note:'', fatti:[], gruppi:[], sost:{}, integr:[], stato:'Bozza' }; }
+function edVuoto() { const M = leggiModelli(), m = M.elenco.find(x => x.id === M.ultimo) || M.elenco[0];
+    return { id:null, nome:'', cognome:'', tel:'', perc:PERC[0].n, fascia:0, validita:traGiorni(15), sconto:0, note:'', fatti:[], gruppi:[], sost:{}, integr:[], stato:'Bozza', msg:m.testo, modello:m.id }; }
 function auto(tutti) {
     const k = percorso(ed.perc), presi = new Set();
     ed.fatti.forEach(x => { if (tutti) x.man = false; if (x.man && x.rif && x.rif !== '*') { if (k.c.includes(x.rif) && !presi.has(x.rif)) presi.add(x.rif); else x.rif = ''; } });
@@ -3252,20 +3253,110 @@ function calcola() {
     const integr = ed.integr.filter(x => x.descr || +x.importo).map(x => ({ descr:x.descr || 'Integrazione', importo:cent(x.importo) }));
     const totFatti = cent(scalati.reduce((a, x) => a + (x.valore || 0), 0)), totInt = cent(integr.reduce((a, x) => a + x.importo, 0) + sost.reduce((a, x) => a + x.importo, 0));
     const sconto = cent(ed.sconto), base = f[1];
+    const resto = k.c.filter(c => !coperti.has(c)), nomiResto = resto.map(c => (ed.sost[c] && ed.sost[c].a) || c), valCorso = cent(base / (k.c.length || 1));
+    const pagatoTot = cent(ed.gruppi.reduce((a, g) => a + (g.pagato !== '' ? +g.pagato || 0 : ed.fatti.filter(x => x.g === g.k).reduce((b, x) => b + (+x.valore || 0), 0)), 0) + ed.fatti.filter(x => !x.g).reduce((a, x) => a + (+x.valore || 0), 0));
+    const interno = { valCorso, nDaFare:resto.length, valDaFare:cent(resto.length * valCorso), valDaFareListino:cent(nomiResto.reduce((a, n) => a + listinoDi(n), 0)), pagatoTot, nonRiconosciuto:cent(Math.max(0, pagatoTot - totFatti)) };
     return { percorso:k.n, tipo:k.t, pacchetto:k.p, ore:k.o, ncorsi:k.c.length, fascia:k.f.indexOf(f), fasciaNome:f[0], fasciaDescr:f[2], base, fatti, gruppi:ed.gruppi.map(g => ({ nome:g.nome, pagato:g.pagato === '' ? null : cent(g.pagato) })),
         sost, programma:k.c.filter(c => !coperti.has(c)).map(c => (ed.sost[c] && ed.sost[c].a) || c), integr, sconto, note:ed.note.trim(), totFatti, totInt,
-        senzaCifra:scalati.filter(x => x.valore == null).length, totale:cent(Math.max(0, base - totFatti + totInt - sconto)) };
+        senzaCifra:scalati.filter(x => x.valore == null).length, msg:ed.msg || '', modello:ed.modello || '', interno, totale:cent(Math.max(0, base - totFatti + totInt - sconto)) };
 }
-function testo(v) {
-    const d = v.dati, nf = d.fatti.filter(x => x.rif);
-    return [`Ciao ${v.nome || ''}, ecco il preventivo Diabasi® per il *${d.percorso}*${d.pacchetto ? ` (${d.pacchetto})` : ''}${d.ncorsi ? `: ${d.ncorsi} corsi${d.ore ? `, ${d.ore} ore` : ''}` : ''}.`, '',
-        `• ${d.fasciaNome || 'Prezzo'}: ${euro(d.base)}`,
+// ---------- messaggio con tag ----------
+const LSM = 'diabasi_preventivi_modelli_v1';
+const MSG_STD = `Ciao {nome}, ecco il preventivo Diabasi® per il *{percorso}* ({pacchetto}): {ncorsi} corsi, {ore} ore.
+
+{riepilogo}
+
+I corsi del tuo percorso ({n_programma}):
+{programma}
+
+{nota}
+
+L'offerta è valida fino al {validita}.
+Per qualsiasi domanda sono a disposizione.`;
+const dd = v => v.dati || {};
+const fattiScalati = v => (dd(v).fatti || []).filter(x => x.rif);
+const riepilogo = v => { const d = dd(v), nf = fattiScalati(v);
+    return [`• ${d.fasciaNome || 'Prezzo'}: ${euro(d.base)}`,
         ...(nf.length ? [`• Corsi che hai già fatto (${nf.length}): − ${euro(d.totFatti)}`, ...nf.map(x => `   – ${x.nome}`)] : []),
-        ...d.sost.map(x => `• Sostituzione ${x.da} → ${x.a}${x.importo ? ': + ' + euro(x.importo) : ''}`),
-        ...d.integr.map(x => `• ${x.descr}: + ${euro(x.importo)}`), ...(d.sconto ? [`• Sconto: − ${euro(d.sconto)}`] : []), '', `*Totale: ${euro(v.totale)}*`,
-        ...(d.fasciaDescr ? [`(${d.fasciaDescr})`] : []), ...(d.programma.length ? ['', `I corsi del tuo percorso (${d.programma.length}):`, ...d.programma.map((n, i) => `${i + 1}. ${n}`)] : []),
-        ...(d.note ? ['', d.note] : []), '', `L'offerta è valida fino al ${fmt(v.validita)}.`, 'Per qualsiasi domanda sono a disposizione.'].join('\n');
+        ...(d.sost || []).map(x => `• Sostituzione ${x.da} → ${x.a}${x.importo ? ': + ' + euro(x.importo) : ''}`),
+        ...(d.integr || []).map(x => `• ${x.descr}: + ${euro(x.importo)}`),
+        ...(d.sconto ? [`• Sconto: − ${euro(d.sconto)}`] : []), '', `*Totale: ${euro(v.totale)}*`,
+        ...(d.fasciaDescr ? [`(${d.fasciaDescr})`] : [])].join('\n'); };
+// [nome del tag, spiegazione, funzione che dà il valore]
+const TAGS = [
+    ['nome', 'Nome della persona', v => v.nome || ''],
+    ['cognome', 'Cognome della persona', v => v.cognome || ''],
+    ['nome_completo', 'Nome e cognome', v => `${v.nome || ''} ${v.cognome || ''}`.trim()],
+    ['telefono', 'Cellulare della persona', v => v.telefono || ''],
+    ['percorso', 'Nome del diploma o del pacchetto proposto', v => dd(v).percorso || ''],
+    ['pacchetto', 'Descrizione del pacchetto (ore e numero di corsi)', v => dd(v).pacchetto || ''],
+    ['ncorsi', 'Quanti corsi comprende il percorso', v => dd(v).ncorsi ? String(dd(v).ncorsi) : ''],
+    ['ore', 'Ore del percorso', v => dd(v).ore ? String(dd(v).ore) : ''],
+    ['formula', 'Formula di pagamento scelta', v => dd(v).fasciaNome || ''],
+    ['descrizione_formula', 'Dettagli della formula (rate, scadenza)', v => dd(v).fasciaDescr || ''],
+    ['prezzo', 'Prezzo del percorso, prima di scalare i corsi già fatti', v => euro(dd(v).base)],
+    ['corsi_fatti', 'Elenco dei corsi già fatti che vengono scalati', v => fattiScalati(v).map(x => `– ${x.nome}`).join('\n')],
+    ['n_corsi_fatti', 'Quanti corsi già fatti vengono scalati', v => fattiScalati(v).length ? String(fattiScalati(v).length) : ''],
+    ['totale_fatti', 'Cifra totale scalata per i corsi già fatti', v => dd(v).totFatti ? euro(dd(v).totFatti) : ''],
+    ['sostituzioni', 'Sostituzioni di corsi, con l\'eventuale integrazione', v => (dd(v).sost || []).map(x => `Sostituzione ${x.da} → ${x.a}${x.importo ? ': + ' + euro(x.importo) : ''}`).join('\n')],
+    ['integrazioni', 'Altre integrazioni di prezzo', v => (dd(v).integr || []).map(x => `${x.descr}: + ${euro(x.importo)}`).join('\n')],
+    ['sconto', 'Sconto in euro (vuoto se non c\'è)', v => dd(v).sconto ? euro(dd(v).sconto) : ''],
+    ['totale', 'Totale del preventivo', v => euro(v.totale)],
+    ['programma', 'Elenco numerato dei corsi ancora da fare', v => (dd(v).programma || []).map((n, i) => `${i + 1}. ${n}`).join('\n')],
+    ['n_programma', 'Quanti corsi restano da fare', v => (dd(v).programma || []).length ? String((dd(v).programma || []).length) : ''],
+    ['riepilogo', 'Tutto il calcolo insieme: prezzo, corsi scalati, integrazioni, sconto e totale', riepilogo],
+    ['validita', 'Data fino alla quale vale l\'offerta', v => fmt(v.validita)],
+    ['nota', 'La nota per la persona scritta nel preventivo', v => dd(v).note || ''],
+    ['operatore', 'Chi ha preparato il preventivo', v => v.creato_da_nome || chiSono() || ''],
+    ['oggi', 'Data di oggi', () => fmt(oggi())],
+];
+const TAG_MAP = new Map(TAGS.map(t => [t[0], t[2]]));
+const TAG_RE = /\{([a-z0-9_]+)\}/gi;
+// Sostituisce i tag. Se in una riga ci sono tag ma sono tutti vuoti, la riga sparisce.
+function componi(tpl, v) {
+    const out = [];
+    for (const riga of String(tpl).split('\n')) {
+        let n = 0, pieni = 0;
+        const r = riga.replace(TAG_RE, (m, k) => { const f = TAG_MAP.get(k.toLowerCase()); if (!f) return m; n++; const s = String(f(v) || ''); if (s.trim()) pieni++; return s; });
+        if (n && !pieni) continue;
+        out.push(r);
+    }
+    return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
+function testo(v) { const d = dd(v); return componi(d.msg && d.msg.trim() ? d.msg : MSG_STD, v); }
+function leggiModelli() {
+    let m = null; try { m = JSON.parse(localStorage.getItem(LSM) || 'null'); } catch (e) {}
+    if (!m || !Array.isArray(m.elenco)) m = { elenco:[], ultimo:'standard' };
+    if (!m.elenco.some(x => x.id === 'standard')) m.elenco.unshift({ id:'standard', nome:'Standard', testo:MSG_STD });
+    return m;
+}
+const LSS = 'diabasi_preventivi_modelli_sync';
+async function modelliCloud(op, m) {
+    const sb = sbClient(); if (!sb) return false;
+    try {
+        const r = op === 'del' ? await sb.from('preventivi_modelli').delete().eq('id', m.id)
+            : await sb.from('preventivi_modelli').upsert({ id:m.id, nome:m.nome, testo:m.testo, creato_da_nome:chiSono(), modificato_il:new Date().toISOString() });
+        if (r.error) throw r.error; return true;
+    } catch (e) { console.warn('Preventivi: modello non salvato sul database', e); return false; }
+}
+function esitoModello(id, ok) { const M = leggiModelli(), x = M.elenco.find(y => y.id === id); if (!x) return; if (ok) delete x._daInviare; else x._daInviare = true; scriviModelli(M); }
+async function sincronizzaModelli() {
+    const sb = sbClient(); if (!sb) return;
+    try {
+        const { data, error } = await sb.from('preventivi_modelli').select('*'); if (error) throw error;
+        const M = leggiModelli(), remoti = data || [], idr = new Set(remoti.map(x => x.id)), prima = localStorage.getItem(LSS) !== '1';
+        const soloLocali = M.elenco.filter(x => !idr.has(x.id)), tenuti = [];
+        for (const m of soloLocali) {
+            const standardInvariato = m.id === 'standard' && m.testo === MSG_STD;
+            if (standardInvariato) { tenuti.push(m); continue; }
+            if (prima || m._daInviare) { if (await modelliCloud('up', m)) delete m._daInviare; else m._daInviare = true; tenuti.push(m); }
+        }
+        M.elenco = [...remoti.map(x => ({ id:x.id, nome:x.nome, testo:x.testo })), ...tenuti];
+        scriviModelli(M); try { localStorage.setItem(LSS, '1'); } catch (e) {}
+        if (vista === 'editor' && ed) disegnaModelli();
+    } catch (e) { console.warn('Preventivi: modelli solo in questo browser', e); }
+}
+function scriviModelli(m) { try { localStorage.setItem(LSM, JSON.stringify(m)); } catch (e) { console.warn('Preventivi: modelli non salvati', e); } }
 function bozzaRiga() { const d = calcola(); return { id:ed.id || 'nuovo', nome:ed.nome.trim(), cognome:ed.cognome.trim(), telefono:ed.tel.trim(), percorso:d.percorso, totale:d.totale, validita:ed.validita, stato:ed.stato, dati:d }; }
 
 function disegnaEditor() {
@@ -3289,7 +3380,7 @@ function disegnaEditor() {
                 <div class="form-group"><label for="pvVal">Valido fino al *</label><input id="pvVal" type="date" value="${esc(ed.validita)}" onchange="Preventivi.campo('validita',this.value,1)"></div>
             </div></div>
         <div class="card"><h3 class="pv-h">✅ Corsi già fatti e cifre pagate</h3>
-            <p class="pv-muto" style="margin-top:4px;">Aggiungi i corsi singoli con la cifra pagata, oppure un intero diploma: la cifra pagata si divide in parti uguali tra i suoi corsi. I corsi che fanno parte del percorso proposto si scalano da soli.</p>
+            <p class="pv-muto" style="margin-top:4px;">Aggiungi i corsi singoli con la cifra pagata, oppure un diploma già fatto (anche se non è in elenco): la cifra pagata in tutto si divide in parti uguali tra i corsi che ha fatto, quindi togli quelli che non ha fatto o aggiungine altri. I corsi che fanno parte del percorso proposto si scalano da soli.</p>
             <div class="pv-add"><input id="pvAddC" list="pvListaCorsi" placeholder="Corso singolo (scrivi per cercare)" aria-label="Corso singolo"><input id="pvAddCE" type="number" min="0" step="0.01" placeholder="Pagato €" aria-label="Cifra pagata per il corso"><button class="btn btn-outline" onclick="Preventivi.addCorso()">+ Corso</button></div>
             <div class="pv-add"><input id="pvAddD" list="pvListaDipl" placeholder="Diploma o pacchetto già fatto" aria-label="Diploma già fatto"><input id="pvAddDE" type="number" min="0" step="0.01" placeholder="Pagato in tutto €" aria-label="Cifra pagata per il diploma"><button class="btn btn-outline" onclick="Preventivi.addDiploma()">+ Diploma</button></div>
             <datalist id="pvListaCorsi">${SING.map(s => `<option value="${esc(s[0])}">`).join('')}</datalist>
@@ -3302,6 +3393,17 @@ function disegnaEditor() {
                 <div class="form-group"><label for="pvSc">Sconto (€)</label><input id="pvSc" type="number" min="0" step="1" value="${+ed.sconto || 0}" oninput="Preventivi.campo('sconto',this.value,1)"></div>
                 <div class="form-group pv-span"><label for="pvNote">Nota per la persona</label><input id="pvNote" value="${esc(ed.note)}" placeholder="es. il prezzo bloccato vale per iscrizioni entro fine mese" oninput="Preventivi.campo('note',this.value,1)"></div>
             </div></div>
+        <div class="card"><h3 class="pv-h">💬 Messaggio da inviare</h3>
+            <p class="pv-muto" style="margin-top:4px;">Scrivi il messaggio come lo mandi di solito e inserisci i dati del preventivo con i tag tra graffe, per esempio {nome} o {totale}: quando invii o copi, i tag diventano i dati veri. Se in una riga tutti i tag sono vuoti, la riga non compare.</p>
+            <div class="pv-mod"><select id="pvMod" onchange="Preventivi.cambiaModello(this.value)" aria-label="Modello del messaggio"></select>
+                <button type="button" class="btn btn-sm btn-outline" onclick="Preventivi.salvaModello()">💾 Aggiorna il modello</button>
+                <button type="button" class="btn btn-sm btn-outline" onclick="Preventivi.nuovoModello()">➕ Salva come nuovo modello</button>
+                <button type="button" class="btn btn-sm btn-outline" onclick="Preventivi.eliminaModello()">🗑 Elimina il modello</button>
+                <button type="button" class="btn btn-sm btn-outline" onclick="Preventivi.testoOriginale()">↺ Testo originale</button></div>
+            <textarea id="pvMsg" class="pv-msg" rows="14" aria-label="Testo del messaggio" oninput="Preventivi.campo('msg',this.value)">${esc(ed.msg)}</textarea>
+            <div class="pv-muto" style="margin-top:10px;">Clicca un tag per inserirlo dove si trova il cursore (passa il mouse per vedere cosa contiene):</div>
+            <div class="pv-tags">${TAGS.map(t => `<button type="button" class="pv-tag" onclick="Preventivi.inserisciTag('${t[0]}')" title="${esc(t[1])}">{${t[0]}}</button>`).join('')}</div>
+            <div id="pvTagErr" class="pv-avviso" style="display:none;margin:12px 0 0;"></div></div>
       </div>
       <div class="pv-col pv-lato">
         <div class="card pv-fisso"><h3 class="pv-h">💶 Riepilogo</h3><div id="pvTot"></div>
@@ -3310,8 +3412,10 @@ function disegnaEditor() {
       </div>
     </div>
     <div class="pv-barra"><div><span class="pv-muto">Totale</span><strong id="pvBarraTot"></strong></div><button class="btn btn-success" onclick="Preventivi.salva(true)">🟢 WhatsApp</button><button class="btn" onclick="Preventivi.salva(false)">💾 Salva</button></div>`;
-    disegnaParti();
+    disegnaParti(); disegnaModelli();
 }
+function disegnaModelli() { const s = $('pvMod'); if (!s) return; const M = leggiModelli(), trovato = M.elenco.some(x => x.id === ed.modello);
+    s.innerHTML = (trovato ? '' : opt('', '— testo personalizzato —', true)) + M.elenco.map(x => opt(x.id, x.nome, x.id === ed.modello)).join(''); }
 function disegnaParti() {
     const k = percorso(ed.perc), taken = new Map();
     ed.fatti.forEach(x => { if (x.rif && x.rif !== '*') taken.set(x.rif, x.k); });
@@ -3324,7 +3428,9 @@ function disegnaParti() {
     $('pvFatti').innerHTML = (sing.length || ed.gruppi.length) ? `${sing.length ? `<div class="pv-gr"><div class="pv-gh"><strong>Corsi singoli</strong></div>${sing.map(rigaF).join('')}</div>` : ''}
         ${ed.gruppi.map(g => { const R = ed.fatti.filter(x => x.g === g.k), somma = cent(R.reduce((a, x) => a + (+x.valore || 0), 0)); return `<div class="pv-gr"><div class="pv-gh"><strong>🎓 ${esc(g.nome)}</strong>
             <label class="pv-eur"><span>Pagato €</span><input type="number" min="0" step="0.01" value="${g.pagato === '' ? '' : g.pagato}" onchange="Preventivi.pagatoGruppo('${g.k}',this.value)" aria-label="Cifra pagata per ${esc(g.nome)}"></label>
-            <span class="pv-muto">diviso per ${R.length} corsi${g.pagato !== '' && Math.abs(somma - cent(g.pagato)) > 0.009 ? ` · ⚠️ le quote sommano ${euro(somma)}` : ''}</span><button class="btn btn-sm btn-outline" onclick="Preventivi.togliGruppo('${g.k}')">✕ Togli il diploma</button></div>${R.map(rigaF).join('')}</div>`; }).join('')}`
+            <span class="pv-muto">diviso per ${R.length} ${R.length === 1 ? 'corso fatto' : 'corsi fatti'}${R.length && g.pagato !== '' ? ' = ' + euro(cent(g.pagato) / R.length) + ' a corso' : ''}${g.pagato !== '' && R.length && Math.abs(somma - cent(g.pagato)) > 0.009 ? ` · ⚠️ le quote sommano ${euro(somma)}` : ''}</span><button class="btn btn-sm btn-outline" onclick="Preventivi.togliGruppo('${g.k}')">✕ Togli il diploma</button></div>
+            <div class="pv-add pv-gadd"><input id="pvGC${g.k}" list="pvListaCorsi" placeholder="Aggiungi un corso fatto in questo diploma" aria-label="Aggiungi un corso a ${esc(g.nome)}"><button class="btn btn-outline" onclick="Preventivi.addCorsoGruppo('${g.k}')">+ Corso</button></div>
+            ${R.length ? '' : '<p class="pv-muto" style="padding:4px 12px 10px;">Aggiungi i corsi che ha fatto: la cifra pagata si divide solo tra questi.</p>'}${R.map(rigaF).join('')}</div>`; }).join('')}`
         : '<p class="pv-muto" style="margin-top:10px;">Nessun corso già fatto.</p>';
     disegnaProg(); disegnaInt(); aggiornaTot();
 }
@@ -3333,12 +3439,13 @@ function disegnaProg() {
     const cop = new Map(); ed.fatti.forEach(x => { if (x.rif && x.rif !== '*') cop.set(x.rif, x); });
     const fuori = SING.filter(s => !k.c.includes(s[0]));
     const opzSost = (c, a) => opt('', '— nessuna —', !a) + `<optgroup label="Con integrazione di prezzo">${fuori.filter(s => k.i[s[0]] != null).map(s => opt(s[0], `${s[0]} · + ${euro(k.i[s[0]])}`, a === s[0])).join('')}</optgroup><optgroup label="Altri corsi">${fuori.filter(s => k.i[s[0]] == null).map(s => opt(s[0], s[0], a === s[0])).join('')}</optgroup>`;
-    $('pvProgInfo').textContent = `· ${k.c.length} corsi${cop.size ? `, ${cop.size} già fatti` : ''}`;
-    $('pvProg').innerHTML = k.c.map((c, i) => { const f = cop.get(c), s = ed.sost[c] || {}; return f
-        ? `<div class="pv-pr fatto"><div><strong>${i + 1}. ${esc(c)}</strong></div><div class="pv-ok">✔ già fatto${f.nome !== c ? ` (${esc(f.nome)})` : ''} · − ${f.valore === '' ? '<em>cifra da inserire</em>' : euro(f.valore)}</div></div>`
-        : `<div class="pv-pr ${s.a ? 'sost' : ''}"><div><strong>${i + 1}. ${esc(c)}</strong>${s.a ? `<div class="pv-muto">→ ${esc(s.a)}</div>` : ''}</div>
+    const fatti = k.c.filter(c => cop.has(c)), resta = k.c.map((c, i) => [c, i]).filter(p => !cop.has(p[0]));
+    const totF = cent(fatti.reduce((a, c) => a + (+cop.get(c).valore || 0), 0));
+    $('pvProgInfo').textContent = `· ${k.c.length} corsi: ${fatti.length} già fatti, ${resta.length} da fare`;
+    $('pvProg').innerHTML = `${fatti.length ? `<div class="pv-blk pv-blk-ok"><div class="pv-bh"><span>✔ Già fatti e scalati (${fatti.length})</span><strong>− ${euro(totF)}</strong></div>${fatti.map(c => { const f = cop.get(c); return `<div class="pv-pr fatto"><div>${esc(c)}${f.nome !== c ? ` <span class="pv-muto">(fatto come: ${esc(f.nome)})</span>` : ''}</div><div class="pv-ok">− ${f.valore === '' ? '<em>cifra da inserire</em>' : euro(f.valore)}</div></div>`; }).join('')}</div>` : ''}
+        <div class="pv-blk"><div class="pv-bh"><span>📚 Ancora da fare (${resta.length})</span><span class="pv-muto">è l'elenco che riceve il cliente</span></div>${resta.length ? resta.map(([c, i], j) => { const s = ed.sost[c] || {}; return `<div class="pv-pr ${s.a ? 'sost' : ''}"><div><strong>${j + 1}. ${esc(c)}</strong>${s.a ? `<div class="pv-muto">→ ${esc(s.a)}</div>` : ''}</div>
             <div class="pv-prc"><select onchange="Preventivi.sost(${i},'a',this.value)" aria-label="Sostituisci ${esc(c)} con">${opzSost(c, s.a)}</select>
-            <label class="pv-eur"><span>+ €</span><input type="number" min="0" step="0.01" value="${s.a ? +s.imp || 0 : 0}" ${s.a ? '' : 'disabled'} oninput="Preventivi.sost(${i},'imp',this.value,1)" aria-label="Integrazione"></label></div></div>`; }).join('');
+            <label class="pv-eur"><span>+ €</span><input type="number" min="0" step="0.01" value="${s.a ? +s.imp || 0 : 0}" ${s.a ? '' : 'disabled'} oninput="Preventivi.sost(${i},'imp',this.value,1)" aria-label="Integrazione"></label></div></div>`; }).join('') : '<p class="pv-muto" style="padding:8px 0;">Tutti i corsi del percorso sono già stati fatti.</p>'}</div>`;
 }
 function disegnaInt() {
     $('pvInt').innerHTML = ed.integr.map((x, i) => `<div class="pv-add"><input value="${esc(x.descr)}" oninput="Preventivi.integr(${i},'descr',this.value)" aria-label="Descrizione integrazione"><label class="pv-eur"><span>+ €</span><input type="number" min="0" step="0.01" value="${+x.importo || 0}" oninput="Preventivi.integr(${i},'importo',this.value)" aria-label="Importo integrazione"></label><button class="btn btn-sm btn-outline" onclick="Preventivi.integr(${i},null)">✕</button></div>`).join('');
@@ -3351,9 +3458,16 @@ function aggiornaTot() {
         <div class="pv-t"><span>Integrazioni</span><strong>${d.totInt ? '+ ' + euro(d.totInt) : '—'}</strong></div>
         <div class="pv-t"><span>Sconto</span><strong>${d.sconto ? '− ' + euro(d.sconto) : '—'}</strong></div>
         <div class="pv-t pv-tt"><span>Totale</span><strong>${euro(d.totale)}</strong></div>
-        ${d.senzaCifra ? `<div class="pv-avviso">⚠️ ${d.senzaCifra === 1 ? 'Un corso scalato non ha' : d.senzaCifra + ' corsi scalati non hanno'} la cifra pagata: vale 0 €.</div>` : ''}`;
+        ${d.senzaCifra ? `<div class="pv-avviso">⚠️ ${d.senzaCifra === 1 ? 'Un corso scalato non ha' : d.senzaCifra + ' corsi scalati non hanno'} la cifra pagata: vale 0 €.</div>` : ''}
+        <div class="pv-int"><div class="pv-ih">🔒 Solo per te, non va al cliente</div>
+            ${d.interno.pagatoTot ? `<div class="pv-t"><span>Già pagato in tutto</span><strong>${euro(d.interno.pagatoTot)}</strong></div><div class="pv-t"><span>Riconosciuto nel nuovo percorso</span><strong>${euro(d.totFatti)}</strong></div><div class="pv-t"><span>Non riconosciuto</span><strong>${euro(d.interno.nonRiconosciuto)}</strong></div>` : ''}
+            <div class="pv-t"><span>Corsi da fare: ${d.interno.nDaFare} × ${euro(d.interno.valCorso)} (valore nel pacchetto)</span><strong>${euro(d.interno.valDaFare)}</strong></div>
+            <div class="pv-t"><span>Gli stessi a prezzo di listino singolo</span><strong>${euro(d.interno.valDaFareListino)}</strong></div></div>`;
     $('pvTxt').textContent = testo(v);
     if ($('pvBarraTot')) $('pvBarraTot').textContent = euro(d.totale);
+    const er = $('pvTagErr');
+    if (er) { const ign = [...new Set([...String(ed.msg || '').matchAll(TAG_RE)].map(m => m[1].toLowerCase()))].filter(t => !TAG_MAP.has(t));
+        er.style.display = ign.length ? '' : 'none'; er.textContent = ign.length ? '⚠️ Tag non riconosciuti (restano scritti così nel messaggio): ' + ign.map(t => '{' + t + '}').join(', ') : ''; }
 }
 
 // ---------- azioni dell'editor ----------
@@ -3375,27 +3489,63 @@ function addCorso() {
 function dividi(g) { const R = ed.fatti.filter(x => x.g === g.k); if (!R.length) return; if (g.pagato === '') { R.forEach(x => { x.valore = ''; }); return; }
     const tot = Math.round(cent(g.pagato) * 100), q = Math.floor(tot / R.length); R.forEach((x, i) => { x.valore = (i === R.length - 1 ? tot - q * (R.length - 1) : q) / 100; }); }
 function addDiploma() {
-    const n = $('pvAddD').value.trim(), d = DIPL.find(x => x.n === n) || DIPL.find(x => norm(x.n) === norm(n));
-    if (!d) { alert('Scegli il diploma dall\'elenco: serve per sapere quali corsi contiene. Se non c\'è, aggiungi i suoi corsi uno per uno con «+ Corso».'); return; }
-    const g = { k:nuovoId(), nome:d.n, pagato:numOVuoto($('pvAddDE').value) }; ed.gruppi.push(g);
-    d.c.forEach(c => { const x = SING.find(s => norm(s[0]) === norm(c)); ed.fatti.push({ k:nuovoId(), nome:x ? x[0] : c, valore:'', g:g.k, rif:'', man:false }); });
+    const n = $('pvAddD').value.trim(); if (!n) { alert('Scrivi o scegli il diploma già fatto.'); return; }
+    const d = DIPL.find(x => x.n === n) || DIPL.find(x => norm(x.n) === norm(n));
+    const g = { k:nuovoId(), nome:d ? d.n : n, pagato:numOVuoto($('pvAddDE').value) }; ed.gruppi.push(g);
+    if (d) d.c.forEach(c => { const x = SING.find(s => norm(s[0]) === norm(c)); ed.fatti.push({ k:nuovoId(), nome:x ? x[0] : c, valore:'', g:g.k, rif:'', man:false }); });
     dividi(g); auto(); disegnaParti(); $('pvAddD').value = ''; $('pvAddDE').value = '';
+}
+function addCorsoGruppo(k) {
+    const g = ed.gruppi.find(x => x.k === k), el = $('pvGC' + k), n = el ? el.value.trim() : ''; if (!g || !n) return;
+    const x = SING.find(s => norm(s[0]) === norm(n)), nome = x ? x[0] : n;
+    if (ed.fatti.some(y => y.g === k && norm(y.nome) === norm(nome))) { alert('Questo corso è già in elenco per questo diploma.'); return; }
+    ed.fatti.push({ k:nuovoId(), nome, valore:'', g:k, rif:'', man:false }); dividi(g); auto(); disegnaParti();
+    const nuovo = $('pvGC' + k); if (nuovo) nuovo.focus();
 }
 function pagatoGruppo(k, val) { const g = ed.gruppi.find(x => x.k === k); g.pagato = numOVuoto(val); dividi(g); disegnaParti(); }
 function fatto(k, c, val, soloTot) { const x = ed.fatti.find(y => y.k === k); if (!x) return; if (c === 'valore') x.valore = numOVuoto(val); else { x.rif = val; x.man = true; } if (soloTot) { disegnaProg(); aggiornaTot(); } else disegnaParti(); }
-function togliFatto(k) { ed.fatti = ed.fatti.filter(x => x.k !== k); ed.gruppi = ed.gruppi.filter(g => ed.fatti.some(x => x.g === g.k)); auto(); disegnaParti(); }
+function togliFatto(k) { const x = ed.fatti.find(y => y.k === k); ed.fatti = ed.fatti.filter(y => y.k !== k);
+    if (x && x.g) { const g = ed.gruppi.find(y => y.k === x.g); if (g) dividi(g); }
+    auto(); disegnaParti(); }
 function togliGruppo(k) { ed.fatti = ed.fatti.filter(x => x.g !== k); ed.gruppi = ed.gruppi.filter(g => g.k !== k); auto(); disegnaParti(); }
 function sost(i, c, val, soloTot) { const k = percorso(ed.perc), nome = k.c[i], s = ed.sost[nome] || (ed.sost[nome] = { a:'', imp:0 });
     if (c === 'a') { s.a = val; s.imp = val ? (k.i[val] || 0) : 0; } else s.imp = cent(val); if (soloTot) aggiornaTot(); else { disegnaProg(); aggiornaTot(); } }
 function integr(i, c, val) { if (c === null) { ed.integr.splice(i, 1); disegnaInt(); aggiornaTot(); return; } ed.integr[i][c] = c === 'importo' ? cent(val) : val; aggiornaTot(); }
 function addInt() { ed.integr.push({ descr:'Integrazione', importo:0 }); disegnaInt(); aggiornaTot(); }
 
+function modelloCorrente() { const M = leggiModelli(); return { M, m:M.elenco.find(x => x.id === ed.modello) || null }; }
+function cambiaModello(id) {
+    const { M, m } = modelloCorrente(), nuovo = M.elenco.find(x => x.id === id); if (!nuovo) return;
+    if ((!m || ed.msg !== m.testo) && !confirm('Sostituire il testo del messaggio con il modello «' + nuovo.nome + '»? Le modifiche non salvate in un modello andranno perse.')) { disegnaModelli(); return; }
+    ed.modello = id; ed.msg = nuovo.testo; M.ultimo = id; scriviModelli(M); $('pvMsg').value = ed.msg; disegnaModelli(); aggiornaTot();
+}
+function salvaModello() {
+    const { M, m } = modelloCorrente(); if (!m) { nuovoModello(); return; }
+    if (!confirm('Aggiornare il modello «' + m.nome + '» con il testo che vedi qui?')) return;
+    m.testo = ed.msg; M.ultimo = m.id; scriviModelli(M); modelliCloud('up', m).then(ok => esitoModello(m.id, ok)); alert('Modello aggiornato.');
+}
+function nuovoModello() {
+    const nome = (prompt('Come vuoi chiamare il nuovo modello?', '') || '').trim(); if (!nome) return;
+    const M = leggiModelli(), m = { id:nuovoId(), nome, testo:ed.msg }; M.elenco.push(m); M.ultimo = m.id; scriviModelli(M); modelliCloud('up', m).then(ok => esitoModello(m.id, ok)); ed.modello = m.id; disegnaModelli();
+}
+function eliminaModello() {
+    const { M, m } = modelloCorrente(); if (!m) return;
+    if (m.id === 'standard') { alert('Il modello «Standard» non si può eliminare: puoi modificarlo, oppure rimetterlo com\'era con «Testo originale» e poi «Aggiorna il modello».'); return; }
+    if (!confirm('Eliminare il modello «' + m.nome + '»? I preventivi già fatti non cambiano.')) return;
+    M.elenco = M.elenco.filter(x => x.id !== m.id); M.ultimo = 'standard'; scriviModelli(M); modelliCloud('del', m); ed.modello = 'standard'; disegnaModelli();
+}
+function testoOriginale() { ed.msg = MSG_STD; $('pvMsg').value = ed.msg; aggiornaTot(); }
+function inserisciTag(t) {
+    const a = $('pvMsg'), s = '{' + t + '}', i = a.selectionStart == null ? a.value.length : a.selectionStart, f = a.selectionEnd == null ? i : a.selectionEnd;
+    a.value = a.value.slice(0, i) + s + a.value.slice(f); ed.msg = a.value; a.focus(); a.setSelectionRange(i + s.length, i + s.length); aggiornaTot();
+}
+
 // ---------- elenco: azioni ----------
 function nuovo() { ed = edVuoto(); vista = 'editor'; disegna(); window.scrollTo({ top:0, behavior:'smooth' }); }
 function daRiga(v, copia) {
     const d = v.dati || {}, e = edVuoto(), k = percorso(d.percorso || v.percorso);
     Object.assign(e, { id:copia ? null : v.id, nome:v.nome || '', cognome:v.cognome || '', tel:v.telefono || '', perc:k.n, fascia:Math.max(0, Math.min(k.f.length - 1, d.fascia || 0)),
-        validita:copia ? traGiorni(15) : (v.validita || traGiorni(15)), sconto:d.sconto || 0, note:d.note || '', stato:copia ? 'Bozza' : (v.stato || 'Bozza'), integr:(d.integr || []).map(x => ({ ...x })) });
+        validita:copia ? traGiorni(15) : (v.validita || traGiorni(15)), sconto:d.sconto || 0, note:d.note || '', stato:copia ? 'Bozza' : (v.stato || 'Bozza'), integr:(d.integr || []).map(x => ({ ...x })), msg:d.msg && d.msg.trim() ? d.msg : MSG_STD, modello:d.modello || 'standard' });
     e.gruppi = (d.gruppi || []).map(g => ({ k:nuovoId(), nome:g.nome, pagato:g.pagato == null ? '' : g.pagato }));
     e.fatti = (d.fatti || []).map(x => ({ k:nuovoId(), nome:x.nome, valore:x.valore == null ? '' : x.valore, g:x.gruppo ? (e.gruppi.find(g => g.nome === x.gruppo) || {}).k || null : null, rif:x.rif || '', man:true }));
     (d.sost || []).forEach(s => { e.sost[s.da] = { a:s.a, imp:s.importo }; });
@@ -3505,6 +3655,14 @@ const CSS = `
 .pv-dlg-b{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px;justify-content:flex-end}
 .pv-barra{display:none}
 .pv-rosso{color:#b91c1c!important;border-color:#fecaca!important}
+.pv-int{margin-top:14px;padding:10px 12px;border:1px dashed #94a3b8;border-radius:8px;background:#f8fafc}.pv-int .pv-t{font-size:13px;padding:5px 0}.pv-ih{font-size:12px;font-weight:700;color:var(--text-muted,#64748b);margin-bottom:4px}
+.pv-blk{border:1px solid var(--border,#e2e8f0);border-radius:8px;padding:2px 12px 8px;margin-top:12px}.pv-blk-ok{background:#f0fdf4;border-color:#bbf7d0}
+.pv-bh{display:flex;justify-content:space-between;align-items:center;gap:8px;font-weight:700;font-size:13px;padding:9px 0;border-bottom:1px solid var(--border,#e2e8f0)}
+.pv-gadd{grid-template-columns:minmax(0,1fr) auto;padding:8px 12px;margin-top:0}
+.pv-mod{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0 8px}.pv-mod select{min-width:180px;flex:1 1 180px}
+.pv-msg{width:100%;font-family:inherit;font-size:13px;line-height:1.5;border:1px solid var(--border,#e2e8f0);border-radius:8px;padding:10px 12px;resize:vertical;min-height:200px}
+.pv-tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.pv-tag{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;background:#eef2ff;color:#3730a3;border:1px solid #c7d2fe;border-radius:6px;padding:3px 8px;cursor:pointer}.pv-tag:hover{background:#e0e7ff}
 @media(max-width:1000px){.pv-ed{grid-template-columns:1fr}.pv-fisso{position:static}
  .pv-barra{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:900;gap:8px;align-items:center;background:#fff;border-top:1px solid var(--border,#e2e8f0);padding:10px 14px;box-shadow:0 -4px 14px rgba(15,23,42,.08)}
  .pv-barra>div{flex:1;display:flex;flex-direction:column}.pv-barra strong{font-size:18px}
@@ -3540,7 +3698,7 @@ function installa() {
 }
 
 window.Preventivi = { mostra, nuovo, modifica, duplica, chiudi, filtra, salva, whatsapp, copia, copiaBozza, cambiaStato, elimina, altro, chiudiDlg,
-    campo, cambiaPercorso, daContatto, addCorso, addDiploma, pagatoGruppo, fatto, togliFatto, togliGruppo, sost, integr, addInt, ricarica: () => { caricato = false; mostra(); },
+    campo, addCorsoGruppo, cambiaModello, salvaModello, nuovoModello, eliminaModello, testoOriginale, inserisciTag, cambiaPercorso, daContatto, addCorso, addDiploma, pagatoGruppo, fatto, togliFatto, togliGruppo, sost, integr, addInt, ricarica: () => { caricato = false; mostra(); },
     _listino: LISTINO };
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', installa); else installa();
 })();
