@@ -3420,15 +3420,15 @@ function disegnaParti() {
     const k = percorso(ed.perc), taken = new Map();
     ed.fatti.forEach(x => { if (x.rif && x.rif !== '*') taken.set(x.rif, x.k); });
     const sel = x => `<select onchange="Preventivi.fatto('${x.k}','rif',this.value)" aria-label="Come scalare ${esc(x.nome)}">${opt('', 'Non scalare', !x.rif)}${opt('*', 'Scala solo l\'importo', x.rif === '*')}<optgroup label="Al posto di un corso del percorso">${k.c.map(c => opt(c, c, x.rif === c, taken.has(c) && taken.get(c) !== x.k)).join('')}</optgroup></select>`;
-    const rigaF = x => `<div class="pv-fr ${x.rif ? 'si' : ''}"><div class="pv-fn">${esc(x.nome)}${!listinoDi(x.nome) && !x.g ? ' <span class="pv-muto">(fuori listino)</span>' : ''}</div>
+    const rigaF = x => `<div class="pv-fr ${x.rif ? 'si' : ''}"><div class="pv-fn">${x.g ? `<input class="pv-nm" list="pvListaCorsi" value="${esc(x.nome)}" onchange="Preventivi.rinominaCorso('${x.k}',this.value)" title="Cambia il corso" aria-label="Corso fatto, modificabile">` : esc(x.nome)}${!listinoDi(x.nome) && !x.g ? ' <span class="pv-muto">(fuori listino)</span>' : ''}</div>
         <label class="pv-eur"><span>€</span><input type="number" min="0" step="0.01" value="${x.valore === '' ? '' : x.valore}" placeholder="${listinoDi(x.nome) ? 'listino ' + listinoDi(x.nome) : 'pagato'}" oninput="Preventivi.fatto('${x.k}','valore',this.value,1)" aria-label="Cifra pagata per ${esc(x.nome)}"></label>
         ${sel(x)}<button class="btn btn-sm btn-outline" onclick="Preventivi.togliFatto('${x.k}')" title="Togli">✕</button></div>`;
     const sing = ed.fatti.filter(x => !x.g);
     if (!$('pvFatti')) return;
     $('pvFatti').innerHTML = (sing.length || ed.gruppi.length) ? `${sing.length ? `<div class="pv-gr"><div class="pv-gh"><strong>Corsi singoli</strong></div>${sing.map(rigaF).join('')}</div>` : ''}
-        ${ed.gruppi.map(g => { const R = ed.fatti.filter(x => x.g === g.k), somma = cent(R.reduce((a, x) => a + (+x.valore || 0), 0)); return `<div class="pv-gr"><div class="pv-gh"><strong>🎓 ${esc(g.nome)}</strong>
+        ${ed.gruppi.map(g => { const R = ed.fatti.filter(x => x.g === g.k), somma = cent(R.reduce((a, x) => a + (+x.valore || 0), 0)); return `<div class="pv-gr"><div class="pv-gh"><span>🎓</span><input class="pv-nm pv-nmg" list="pvListaDipl" value="${esc(g.nome)}" onchange="Preventivi.rinominaGruppo('${g.k}',this.value)" title="Cambia il diploma" aria-label="Nome del diploma già fatto">
             <label class="pv-eur"><span>Pagato €</span><input type="number" min="0" step="0.01" value="${g.pagato === '' ? '' : g.pagato}" onchange="Preventivi.pagatoGruppo('${g.k}',this.value)" aria-label="Cifra pagata per ${esc(g.nome)}"></label>
-            <span class="pv-muto">diviso per ${R.length} ${R.length === 1 ? 'corso fatto' : 'corsi fatti'}${R.length && g.pagato !== '' ? ' = ' + euro(cent(g.pagato) / R.length) + ' a corso' : ''}${g.pagato !== '' && R.length && Math.abs(somma - cent(g.pagato)) > 0.009 ? ` · ⚠️ le quote sommano ${euro(somma)}` : ''}</span><button class="btn btn-sm btn-outline" onclick="Preventivi.togliGruppo('${g.k}')">✕ Togli il diploma</button></div>
+            <span class="pv-muto">diviso per ${R.length} ${R.length === 1 ? 'corso fatto' : 'corsi fatti'}${R.length && g.pagato !== '' ? ' = ' + euro(cent(g.pagato) / R.length) + ' a corso' : ''}${g.pagato !== '' && R.length && Math.abs(somma - cent(g.pagato)) > 0.009 ? ` · ⚠️ le quote sommano ${euro(somma)}` : ''}</span>${DIPL.some(d => d.n === g.nome) ? `<button class="btn btn-sm btn-outline" onclick="Preventivi.pianoStandard('${g.k}')" title="Rimette l'elenco corsi previsto dal diploma">↺ Piano standard</button>` : ''}<button class="btn btn-sm btn-outline" onclick="Preventivi.togliGruppo('${g.k}')">✕ Togli il diploma</button></div>
             <div class="pv-add pv-gadd"><input id="pvGC${g.k}" list="pvListaCorsi" placeholder="Aggiungi un corso fatto in questo diploma" aria-label="Aggiungi un corso a ${esc(g.nome)}"><button class="btn btn-outline" onclick="Preventivi.addCorsoGruppo('${g.k}')">+ Corso</button></div>
             ${R.length ? '' : '<p class="pv-muto" style="padding:4px 12px 10px;">Aggiungi i corsi che ha fatto: la cifra pagata si divide solo tra questi.</p>'}${R.map(rigaF).join('')}</div>`; }).join('')}`
         : '<p class="pv-muto" style="margin-top:10px;">Nessun corso già fatto.</p>';
@@ -3502,6 +3502,18 @@ function addCorsoGruppo(k) {
     ed.fatti.push({ k:nuovoId(), nome, valore:'', g:k, rif:'', man:false }); dividi(g); auto(); disegnaParti();
     const nuovo = $('pvGC' + k); if (nuovo) nuovo.focus();
 }
+function rinominaCorso(k, val) { const x = ed.fatti.find(y => y.k === k), n = String(val).trim(); if (!x) return;
+    const s = SING.find(t => norm(t[0]) === norm(n)), nome = s ? s[0] : n;
+    if (!nome) { disegnaParti(); return; }
+    if (ed.fatti.some(y => y.k !== k && y.g === x.g && norm(y.nome) === norm(nome))) { alert('Questo corso è già in elenco per questo diploma.'); disegnaParti(); return; }
+    x.nome = nome; x.rif = ''; x.man = false; auto(); disegnaParti(); }
+function rinominaGruppo(k, val) { const g = ed.gruppi.find(x => x.k === k), n = String(val).trim(); if (!g) return; if (!n) { disegnaParti(); return; }
+    const d = DIPL.find(x => norm(x.n) === norm(n)); g.nome = d ? d.n : n; auto(); disegnaParti(); }
+function pianoStandard(k) { const g = ed.gruppi.find(x => x.k === k), d = g && DIPL.find(x => x.n === g.nome); if (!d) return;
+    if (!confirm('Rimettere i corsi previsti dal diploma «' + g.nome + '»? Le tue modifiche all\'elenco di questo diploma andranno perse.')) return;
+    ed.fatti = ed.fatti.filter(x => x.g !== k);
+    d.c.forEach(c => { const x = SING.find(s => norm(s[0]) === norm(c)); ed.fatti.push({ k:nuovoId(), nome:x ? x[0] : c, valore:'', g:k, rif:'', man:false }); });
+    dividi(g); auto(); disegnaParti(); }
 function pagatoGruppo(k, val) { const g = ed.gruppi.find(x => x.k === k); g.pagato = numOVuoto(val); dividi(g); disegnaParti(); }
 function fatto(k, c, val, soloTot) { const x = ed.fatti.find(y => y.k === k); if (!x) return; if (c === 'valore') x.valore = numOVuoto(val); else { x.rif = val; x.man = true; } if (soloTot) { disegnaProg(); aggiornaTot(); } else disegnaParti(); }
 function togliFatto(k) { const x = ed.fatti.find(y => y.k === k); ed.fatti = ed.fatti.filter(y => y.k !== k);
@@ -3630,6 +3642,7 @@ const CSS = `
 .pv-add{display:grid;grid-template-columns:minmax(0,1fr) 150px auto;gap:8px;margin-top:10px;align-items:center}
 .pv-add input{min-width:0}
 .pv-gr{border:1px solid var(--border,#e2e8f0);border-radius:8px;margin-top:12px;overflow:hidden}
+.pv-nm{width:100%;min-width:0;border:1px solid transparent;background:transparent;font:inherit;padding:4px 6px;border-radius:6px}.pv-nm:hover,.pv-nm:focus{border-color:var(--border,#cbd5e1);background:#fff}.pv-nmg{width:auto;flex:1 1 220px;font-weight:700;font-size:14px}
 .pv-gh{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:9px 12px;background:#f8fafc;border-bottom:1px solid var(--border,#e2e8f0)}
 .pv-fr{display:grid;grid-template-columns:minmax(0,1fr) 120px minmax(150px,240px) auto;gap:8px;align-items:center;padding:7px 12px;border-bottom:1px solid #f1f5f9;font-size:13px}
 .pv-fr:last-child{border-bottom:none}.pv-fr.si{background:#f0fdf4}
@@ -3698,7 +3711,7 @@ function installa() {
 }
 
 window.Preventivi = { mostra, nuovo, modifica, duplica, chiudi, filtra, salva, whatsapp, copia, copiaBozza, cambiaStato, elimina, altro, chiudiDlg,
-    campo, addCorsoGruppo, cambiaModello, salvaModello, nuovoModello, eliminaModello, testoOriginale, inserisciTag, cambiaPercorso, daContatto, addCorso, addDiploma, pagatoGruppo, fatto, togliFatto, togliGruppo, sost, integr, addInt, ricarica: () => { caricato = false; mostra(); },
+    campo, addCorsoGruppo, rinominaCorso, rinominaGruppo, pianoStandard, cambiaModello, salvaModello, nuovoModello, eliminaModello, testoOriginale, inserisciTag, cambiaPercorso, daContatto, addCorso, addDiploma, pagatoGruppo, fatto, togliFatto, togliGruppo, sost, integr, addInt, ricarica: () => { caricato = false; mostra(); },
     _listino: LISTINO };
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', installa); else installa();
 })();
